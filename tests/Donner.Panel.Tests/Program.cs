@@ -26,9 +26,73 @@ internal static partial class Program
         Test("共享ID可按唯一名称恢复",()=>Binding([new(1,""),new(3,"First microphone","shared"),new(3,"Microphone","shared")],new(true,0,3,"Microphone","shared"),true));
         Test("不同ID不能回退到同名设备",()=>Binding([new(1,""),new(3,"Microphone","other")],new(true,0,3,"Microphone","expected"),false));
         Test("缺失设备不阻塞其他总线恢复",()=>Binding([new(1,"")],new(true,0,3,"Microphone","expected"),false));
+        Test("同步检查默认格式、引擎及原端点身份",RateReadback);
+        Test("切换硬件时等待原端点重新出现，拒绝替换设备",EndpointRecovery);
+        Test("同步跳过匹配项，保留失败信息并在拔出后停止",RateWrites);
+        Test("同步结果写入预设且保留未连接设备",RememberRates);
         InstallerTests();
         Console.WriteLine($"Panel regression checks: {passed} passed, {failed} failed.");
         app.Shutdown();return failed==0?0:1;
+    }
+    private static void RateReadback()
+    {
+        var input=new AudioEndpointFormats.Endpoint("mic","Livejack",true,48000,48000,24,2);
+        var output=input with{Id="out",Capture=false};
+        AudioEndpointFormats.Endpoint[] expected=[input,output];
+        RateVerification.RequirePair(expected);
+        Check(!RateVerification.Differences(expected,expected,48000).Any(),"正常端点未通过");
+        Check(RateVerification.Differences(expected,[input with{EngineRate=44100},output with{Id="other"}],48000).Count()==2,"漏报引擎或端点变化");
+        try{RateVerification.RequirePair([input,input]);throw new Exception("未拒绝重复录音端点");}
+        catch(IOException){}
+    }
+    private static void EndpointRecovery()
+    {
+        var mic=new AudioEndpointFormats.Endpoint("mic","Livejack",true,44100,44100,24,2);
+        var output=mic with{Id="out",Capture=false};
+        AudioEndpointFormats.Endpoint[] pair=[mic,output];
+        int reads=0;
+        Task<AudioEndpointFormats.Endpoint[]> Read()=>Task.FromResult<AudioEndpointFormats.Endpoint[]>(++reads==1?[mic]:pair);
+        var recovered=Task.Run(()=>RateVerification.ReadPairAsync(pair,()=>{},Read)).GetAwaiter().GetResult();
+        Check(reads==2&&recovered.SequenceEqual(pair),"未等待端点恢复");
+        try
+        {
+            RateVerification.ReadPairAsync(pair,()=>{},()=>Task.FromResult(new[]{mic,output with{Id="replacement"}})).GetAwaiter().GetResult();
+            throw new Exception("错误接受替换端点");
+        }
+        catch(IOException){}
+    }
+    private static void RateWrites()
+    {
+        var mic=new AudioEndpointFormats.Endpoint("mic","Livejack",true,48000,44100,24,2);
+        var output=mic with{Id="out",Capture=false,EngineRate=48000};
+        AudioEndpointFormats.Endpoint[] pair=[mic,output];
+        var writes=new List<string>();
+        var issues=new List<string>();
+        Task<string> Write(string id,uint rate)
+        {
+            writes.Add(id);
+            return Task.FromResult("Windows 设置失败：占用");
+        }
+        var changed=RateVerification.ApplyWindowsAsync(pair,48000,()=>{},()=>Task.FromResult(pair),Write,issues).GetAwaiter().GetResult();
+        Check(!changed&&writes.SequenceEqual(["mic"])&&issues.Single().Contains("占用"),"引擎不一致或写入失败处理错误");
+        int checks=0;
+        void VerifyDevice(){if(++checks==2)throw new IOException("断开");}
+        try
+        {
+            RateVerification.ApplyWindowsAsync(pair,44100,VerifyDevice,()=>Task.FromResult(pair),Write,issues).GetAwaiter().GetResult();
+            throw new Exception("未停止同步");
+        }
+        catch(IOException error) when(error.Message=="断开"){}
+        Check(writes.Count==1,"向失效端点写入");
+    }
+    private static void RememberRates()
+    {
+        var fake=new FakeMixer();
+        using var rates=new MixerSampleRates(fake,()=>new DeviceSnapshot(),_=>Task.CompletedTask,false,()=>[]);
+        rates.RestoreFormats([new("out","Livejack",false,44100),new("other","Other",true,96000)]);
+        rates.RememberVerifiedFormats([new("mic","Livejack",true,48000,48000,24,2),new("out","Livejack",false,48000,44100,24,2)],48000);
+        var saved=rates.CaptureFormats().ToDictionary(x=>x.Id);
+        Check(saved["mic"].Rate==48000&&saved["out"].Rate==44100&&saved["other"].Rate==96000,"错误覆盖未确认或离线端点");
     }
     private static void OfflineRates()
     {

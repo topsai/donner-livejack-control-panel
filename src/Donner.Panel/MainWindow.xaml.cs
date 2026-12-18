@@ -53,7 +53,7 @@ public partial class MainWindow : Window
         StreamModeCombo.ItemsSource=new[]{new DriverOption(1,"按需开启"),new DriverOption(2,"持续开启")};
         OutputFormatCombo.SelectionChanged+=(_,_)=>{if(!rendering&&OutputFormatCombo.SelectedItem is DriverOption option)selectedFormat=option.Value;};
         StreamModeCombo.SelectionChanged+=(_,_)=>{if(!rendering&&StreamModeCombo.SelectedItem is DriverOption option)selectedStreamMode=option.Value;};
-        Title="Donner 中文控制面板 · v1.44 · topsai (范斯特洛夫斯基)";
+        Title="Donner 中文控制面板 · v1.45 · topsai (范斯特洛夫斯基)";
         AboutVersion.Text="版本 "+typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
         var smoke=Array.IndexOf(args,"--smoke");
         smokeDirectory=smoke>=0 && smoke+1<args.Length?Path.GetFullPath(args[smoke+1]):null;
@@ -68,7 +68,14 @@ public partial class MainWindow : Window
         var start=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"Donner.Host.exe"));
         client=new HostClient(start);session=new DeviceSession(client.SendAsync);
         InitializeMeters();InitializeMixer();InitializeUpdates();InitializeSessionPersistence();
-        RateCombo.SelectionChanged+=(_,_)=>{if(!rendering&&RateCombo.SelectedItem is RateOption rate)selection.Rate=rate.Value;};
+        RateCombo.SelectionChanged+=(_,_)=>
+        {
+            if(!rendering&&RateCombo.SelectedItem is RateOption rate)
+            {
+                selection.Rate=rate.Value;
+                SyncRateStatus.Visibility=Visibility.Collapsed;
+            }
+        };
         BufferCombo.SelectionChanged+=(_,_)=>{if(!rendering&&BufferCombo.SelectedItem is uint size)selection.Buffer=size;};
         Pages.SelectionChanged+=(_,_)=>UpdatePageMenu();
         volumeTimer.Tick+=async(_,_)=>await FlushVolumes();
@@ -149,12 +156,15 @@ public partial class MainWindow : Window
         catch(Exception e) when(e is IOException or UnauthorizedAccessException) { /* Keep in-memory diagnostics available. */ }
         Feedback.Text=message;UpdateDiagnostics();
     }
-    private async Task Run(Func<Task> action,bool quiet=false)
+    private async Task Run(Func<Task> action,bool quiet=false,bool propagateErrors=false)
     {
         if(busy||closed)return;busy=true;interactionLocked=!quiet;
         try {await action();}
         catch(Exception e) when(e is IOException or InvalidDataException or TimeoutException or JsonException or Win32Exception or UnauthorizedAccessException)
-        {Record(e.Message);}
+        {
+            if(propagateErrors)throw;
+            Record(e.Message);
+        }
         finally
         {
             try
@@ -173,7 +183,7 @@ public partial class MainWindow : Window
     {
         // Reject repeated writes without changing enabled styling, layout or focus.
         for(var node=source as DependencyObject;node is not null;node=node is Visual?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node))
-            if(ReferenceEquals(node,ChannelsPanel)||ReferenceEquals(node,DetectButton)||ReferenceEquals(node,RateCombo)||ReferenceEquals(node,RateApply)||
+            if(ReferenceEquals(node,ChannelsPanel)||ReferenceEquals(node,DetectButton)||ReferenceEquals(node,RateCombo)||ReferenceEquals(node,RateApply)||ReferenceEquals(node,SyncRateButton)||
                ReferenceEquals(node,BufferCombo)||ReferenceEquals(node,BufferApply)||ReferenceEquals(node,SafeModeCheck)||ReferenceEquals(node,OutputFormatCombo)||
                ReferenceEquals(node,OutputFormatApply)||ReferenceEquals(node,StreamModeCombo)||ReferenceEquals(node,StreamModeApply)||ReferenceEquals(node,LinkedCheck)||
                ReferenceEquals(node,MuteAllButton)||ReferenceEquals(node,SavePresetButton)||ReferenceEquals(node,ApplyPresetButton))return true;
@@ -191,7 +201,7 @@ public partial class MainWindow : Window
     }
     private async Task BackgroundPoll()
     {
-        if(busy||closed||session.Snapshot.Demo||ChannelsPanel.IsMouseCaptureWithin||volumeTimer.IsEnabled||RateCombo.IsDropDownOpen||BufferCombo.IsDropDownOpen||OutputFormatCombo.IsDropDownOpen||StreamModeCombo.IsDropDownOpen)return;
+        if(busy||closed||closingForSave||session.Snapshot.Demo||ChannelsPanel.IsMouseCaptureWithin||volumeTimer.IsEnabled||RateCombo.IsDropDownOpen||BufferCombo.IsDropDownOpen||OutputFormatCombo.IsDropDownOpen||StreamModeCombo.IsDropDownOpen)return;
         await Run(async()=>
         {
             var before=session.Snapshot;
@@ -207,6 +217,7 @@ public partial class MainWindow : Window
     private void DeviceChanged(string message)
     {
         if(closed||session.Snapshot.Demo)return;
+        SyncRateStatus.Visibility=Visibility.Collapsed;
         StopMeters();
         mixerPanel?.ScheduleDeviceRefresh();ScheduleNamesRestore();
         deviceChanges++;pending.Drain();volumeTimer.Stop();selection.Clear();
@@ -218,6 +229,7 @@ public partial class MainWindow : Window
         var d=snapshot??session.Snapshot;
         DetectButton.IsEnabled=true;
         ChannelsPanel.IsEnabled=d.Connected;
+        SyncRateButton.IsEnabled=d.Connected&&!d.Demo&&d.DeviceCount==1&&d.SampleRates.Any(AudioEndpointFormats.Rates.Contains);
         RateCombo.IsEnabled=RateApply.IsEnabled=d.Connected && d.SampleRates.Length>0;
         BufferCombo.IsEnabled=BufferApply.IsEnabled=d.Connected && d.DeviceCount==1 && d.BufferRate>0 && d.BufferSizes.Length>0;
         SafeModeCheck.Visibility=d.Connected&&d.SafeMode is not null&&d.DeviceCount==1&&d.BufferSize is not null?Visibility.Visible:Visibility.Collapsed;
@@ -266,7 +278,7 @@ public partial class MainWindow : Window
             try
             {
                 Directory.CreateDirectory(reconnectCheckDirectory);
-                File.WriteAllText(Path.Combine(reconnectCheckDirectory,"state.json"),JsonSerializer.Serialize(new {Version="1.44",ProcessId=Environment.ProcessId,Updated=DateTimeOffset.Now,d.Connected,d.Demo,d.Status,d.SampleRate,d.BufferSize,DeviceChanges=deviceChanges,NotificationRegistered=notifications is not null},new JsonSerializerOptions {WriteIndented=true}));
+                File.WriteAllText(Path.Combine(reconnectCheckDirectory,"state.json"),JsonSerializer.Serialize(new {Version="1.45",ProcessId=Environment.ProcessId,Updated=DateTimeOffset.Now,d.Connected,d.Demo,d.Status,d.SampleRate,d.BufferSize,DeviceChanges=deviceChanges,NotificationRegistered=notifications is not null},new JsonSerializerOptions {WriteIndented=true}));
             }
             catch(IOException){}
         }
@@ -382,9 +394,13 @@ public partial class MainWindow : Window
         {view.Number.Text=$"{view.Slider.Value:0}";Record("音量请输入 0–100 的整数。");return;}
         view.Slider.Value=percent;view.Number.Text=$"{percent}";
     }
-    private async Task FlushVolumes()
+    private async Task FlushVolumes(bool requireConfirmation=false)
     {
-        if(busy||ChannelsPanel.IsMouseCaptureWithin)return;volumeTimer.Stop();var changes=pending.Drain();if(changes.Length>0)await Apply(changes);
+        if(busy||ChannelsPanel.IsMouseCaptureWithin)return;
+        volumeTimer.Stop();
+        var changes=pending.Drain();
+        if(changes.Length==0)return;
+        await Apply(changes,requireConfirmation);
     }
     private void StartupClick(object sender,RoutedEventArgs e)
     {
@@ -396,7 +412,7 @@ public partial class MainWindow : Window
         catch(Exception error) when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {StartupCheck.IsChecked=StartupCheck.IsChecked!=true;Record("开机启动设置失败："+error.Message);}
     }
-    private async Task Apply(Setting[] changes)
+    private async Task Apply(Setting[] changes,bool requireConfirmation=false)
     {
         bool driverChange=changes.Any(s=>s.Kind is not ("volume" or "mute"));
         if(driverChange)meterSuspended=true;var cleanup=driverChange?StopMetersAndWaitAsync():Task.CompletedTask;
@@ -405,14 +421,15 @@ public partial class MainWindow : Window
             await cleanup;
             if(driverChange&&!session.Snapshot.Demo)await session.RefreshAsync();
             var reply=await session.ApplyAsync(changes);
+            if(!reply.Success&&requireConfirmation)throw new IOException(reply.Message);
             if(reply.Success)RememberHardwareState(changes);
             Record(reply.Message);
             foreach(var result in reply.Results??[])Record($"{result.Operation}：{(result.Success?"成功":"失败")} · {result.Message}");
-        });} finally {meterSuspended=false;}
+        },propagateErrors:requireConfirmation);} finally {meterSuspended=false;}
     }
     private async void DetectClick(object sender,RoutedEventArgs e)=>await Detect();
     private async void RateClick(object sender,RoutedEventArgs e)
-    {var selected=RateCombo.SelectedItem as RateOption;if(selected is null)return;await FlushVolumes();selection.Clear();await Apply([new("rate",Value:(int)selected.Value)]);}
+    {SyncRateStatus.Visibility=Visibility.Collapsed;var selected=RateCombo.SelectedItem as RateOption;if(selected is null)return;await FlushVolumes();selection.Clear();await Apply([new("rate",Value:(int)selected.Value)]);}
     private async void BufferClick(object sender,RoutedEventArgs e)
     {if(BufferCombo.SelectedItem is not uint selected)return;await FlushVolumes();selection.Clear();await Apply([new("buffer",Value:(int)selected)]);}
     private async void SafeModeClick(object sender,RoutedEventArgs e)

@@ -11,6 +11,7 @@
     <Compile Include="../../src/Donner.Panel/MicrophoneEqInsert.cs" Link="MicrophoneEqInsert.cs"/>
     <Compile Include="../../src/Donner.Panel/VoicemeeterClient.cs" Link="VoicemeeterClient.cs"/>
     <Compile Include="../../src/Donner.Panel/MixerSampleRates.cs" Link="MixerSampleRates.cs"/>
+    <Compile Include="../../src/Donner.Panel/RateVerification.cs" Link="RateVerification.cs"/>
     <Compile Include="../../src/Donner.Panel/AudioEndpointFormats.cs" Link="AudioEndpointFormats.cs"/>
     <Compile Include="../../src/Donner.Panel/HelperReports.cs" Link="HelperReports.cs"/>
     <Compile Include="../../src/Donner.Panel/MixerEndpointNames.cs" Link="MixerEndpointNames.cs"/>

@@ -14,6 +14,11 @@ internal sealed class MixerSampleRates:Border,IDisposable
     private readonly bool automatic;
     private readonly Button expand=MixerPanel.ToolbarButton("采样率设置");
     internal Func<Task<string>>? RestartAction;
+    internal Func<uint,Task<string>>? SyncAction {get;init;}
+    internal bool Synchronizing {get;set;}
+    internal bool ChangingAudio=>busy||restoring||Synchronizing;
+    internal bool Restoring=>restoring;
+    private bool restoring;
     internal FrameworkElement HeaderView {get;}
     internal event Action? ConfigurationChanged;
     private readonly Dictionary<string,WindowsRateBinding> desiredFormats=[];
@@ -31,7 +36,9 @@ internal sealed class MixerSampleRates:Border,IDisposable
         {
             if(!desiredFormats.TryGetValue(endpoint.Id,out var desired)){desiredFormats[endpoint.Id]=new(endpoint.Id,endpoint.Name,endpoint.Capture,endpoint.DefaultRate);continue;}
             if(desired.Rate==endpoint.DefaultRate||!automatic||busy||!attemptedFormats.Add(endpoint.Id))continue;
-            status.Text=await AudioEndpointFormats.ApplyAsync(endpoint.Id,desired.Rate);
+            restoring=true;
+            try{status.Text=await AudioEndpointFormats.ApplyAsync(endpoint.Id,desired.Rate);}
+            finally{restoring=false;}
         }
     }
     private bool expanded,reading,hasWindowsSnapshot;
@@ -67,7 +74,7 @@ internal sealed class MixerSampleRates:Border,IDisposable
         Visibility=Visibility.Collapsed;
         BorderBrush=new SolidColorBrush(Color.FromRgb(227,233,237));BorderThickness=new Thickness(1);CornerRadius=new CornerRadius(5);Padding=new Thickness(9);Margin=new Thickness(0,7,0,8);
         var body=new StackPanel();Child=body;body.Children.Add(editor);
-        editor.Children.Add(new TextBlock{Text="Windows 默认格式、Banana 首选值与硬件实际速率彼此独立。应用可能短暂中断音频；请逐项设置并检查回读。",FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,7)});
+        editor.Children.Add(new TextBlock{Text="选择 Donner 硬件采样率，点击“一键同步”同时调整 Windows 录音、播放和 Banana 首选。必要时会重启引擎，声音会短暂中断。",FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,7)});
         editor.Children.Add(windowsRows);
         var bananaRow=Row("Banana 首选",banana,bananaValue);editor.Children.Add(bananaRow);
         AddButton(bananaRow,"保存首选",()=>ApplyBananaAsync(SelectedRate(banana)));
@@ -81,6 +88,7 @@ internal sealed class MixerSampleRates:Border,IDisposable
             if(snapshot().SampleRate!=rate)throw new IOException("驱动尚未确认所选硬件采样率，请刷新后检查。");
             return $"Donner 硬件已确认 {Format(rate)}。";
         });
+        AddButton(hardwareRow,"一键同步",()=>SyncAction?.Invoke(SelectedRate(hardware))??Task.FromResult("请从主页同步采样率。"));
         body.Children.Add(status);
         timer.Tick+=async(_,_)=>{if(HeaderView.IsVisible||IsVisible)await RefreshAsync();};
         HeaderView.IsVisibleChanged+=async(_,_)=>
@@ -107,11 +115,25 @@ internal sealed class MixerSampleRates:Border,IDisposable
         var button=new Button{Content=text,FontSize=12,Padding=new Thickness(8,3,8,3),Margin=new Thickness(7,0,0,0)};row.Children.Add(button);
         button.Click+=async(_,_)=>
         {
-            if(busy||disposed)return;busy=true;editor.IsEnabled=false;status.Text="正在应用并检查…";
+            if(ChangingAudio||disposed)return;busy=true;editor.IsEnabled=false;status.Text="正在应用并检查…";
             try{status.Text=await apply();ConfigurationChanged?.Invoke();}
             catch(Exception e){status.Text=e.Message;}
             finally{busy=false;if(!disposed){editor.IsEnabled=true;await RefreshAsync();}}
         };
+    }
+    internal void RememberVerifiedFormats(AudioEndpointFormats.Endpoint[] actual,uint rate)
+    {
+        foreach(var endpoint in actual.Where(x=>x.DefaultRate==rate&&x.EngineRate==rate))
+        {
+            desiredFormats[endpoint.Id]=new(endpoint.Id,endpoint.Name,endpoint.Capture,rate);
+            attemptedFormats.Remove(endpoint.Id);
+        }
+        endpoints=actual;
+        endpointIds="";
+        hardware.SelectedItem=rate;
+        if(client.Connected&&client.Get("Option.sr")==rate)banana.SelectedItem=rate;
+        Refresh();
+        ConfigurationChanged?.Invoke();
     }
     internal async Task<string> ApplyBananaAsync(uint rate)
     {
@@ -136,11 +158,11 @@ internal sealed class MixerSampleRates:Border,IDisposable
     }
     internal async Task RefreshAsync()
     {
-        if(disposed||reading)return;reading=true;
+        if(disposed||reading||Synchronizing)return;reading=true;
         try
         {
             var result=await Task.Run(readWindows);
-            if(disposed)return;bool changed=!endpoints.Select(x=>(x.Id,x.DefaultRate)).SequenceEqual(result.Select(x=>(x.Id,x.DefaultRate)));endpoints=result;if(changed)ConfigurationChanged?.Invoke();hasWindowsSnapshot=true;windowsError=null;summary.ToolTip=null;await RestoreAvailableFormats();Refresh();
+            if(disposed||Synchronizing)return;bool changed=!endpoints.Select(x=>(x.Id,x.DefaultRate)).SequenceEqual(result.Select(x=>(x.Id,x.DefaultRate)));endpoints=result;if(changed)ConfigurationChanged?.Invoke();hasWindowsSnapshot=true;windowsError=null;summary.ToolTip=null;await RestoreAvailableFormats();Refresh();
         }
         catch(Exception error){if(!disposed){windowsError=error.Message;summary.ToolTip=error.Message;Refresh();}}
         finally{reading=false;}

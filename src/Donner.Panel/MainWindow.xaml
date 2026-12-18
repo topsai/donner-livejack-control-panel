@@ -13,7 +13,14 @@
     <TabItem Header="设备控制"><ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><Grid Margin="12,12"><Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
      <Border Background="#F8FAFB" BorderBrush="#E3E9ED" BorderThickness="1" CornerRadius="8" Padding="14" VerticalAlignment="Top"><StackPanel>
       <TextBlock x:Name="AudioTitle" Text="音频设置" FontSize="18" FontWeight="SemiBold"/>
-      <StackPanel x:Name="RateSection" Margin="0,20,0,20"><TextBlock Text="采样率" Margin="0,0,0,8"/><StackPanel Orientation="Horizontal"><ComboBox x:Name="RateCombo" DisplayMemberPath="Label"/><Button x:Name="RateApply" Content="应用" Click="RateClick" Style="{StaticResource Primary}" Margin="0"/></StackPanel></StackPanel>
+      <StackPanel x:Name="RateSection" Margin="0,12,0,16">
+       <DockPanel Margin="0,0,0,6">
+        <Button x:Name="SyncRateButton" DockPanel.Dock="Right" Content="一键同步" Click="SyncRateClick" Padding="10,5" Margin="0" FontSize="12" ToolTip="将所选采样率应用到声卡、Windows 录音和播放。启用调音台后同步 Banana 首选，必要时重启引擎。"/>
+        <TextBlock Text="采样率" VerticalAlignment="Center"/>
+       </DockPanel>
+       <StackPanel Orientation="Horizontal"><ComboBox x:Name="RateCombo" DisplayMemberPath="Label"/><Button x:Name="RateApply" Content="应用" Click="RateClick" Style="{StaticResource Primary}" Margin="0" ToolTip="仅应用到声卡驱动"/></StackPanel>
+       <TextBlock x:Name="SyncRateStatus" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,6,0,0" FontSize="12"/>
+      </StackPanel>
       <StackPanel x:Name="BufferSection"><TextBlock Text="ASIO 缓冲（samples）" Margin="0,0,0,8"/><StackPanel Orientation="Horizontal"><ComboBox x:Name="BufferCombo"/><Button x:Name="BufferApply" Content="应用" Click="BufferClick" Style="{StaticResource Primary}" Margin="0"/></StackPanel></StackPanel>
       <StackPanel x:Name="LatencySection" Margin="0,20,0,0"><TextBlock x:Name="InputLatencyText" Foreground="#425D6B" ToolTip="ASIO 驱动报告的输入延迟"/><TextBlock x:Name="OutputLatencyText" Foreground="#425D6B" Margin="0,10,0,0" ToolTip="ASIO 驱动报告的输出延迟"/></StackPanel>
      </StackPanel></Border>

@@ -50,6 +50,28 @@ internal static class AudioEndpointFormats
     }
 
     private static bool Livejack(MMDevice device)=>device.DeviceFriendlyName.Contains("Livejack",StringComparison.OrdinalIgnoreCase);
+    internal static string[] ActivePrograms(string endpointId)
+    {
+        using var enumerator=new MMDeviceEnumerator();
+        using var device=enumerator.GetDevice(endpointId);
+        var sessions=device.AudioSessionManager.Sessions;
+        var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for(int i=0;i<sessions.Count;i++)
+        {
+            using var session=sessions[i];
+            if(session.State!=AudioSessionState.AudioSessionStateActive||session.IsSystemSoundsSession)continue;
+            int pid=(int)session.GetProcessID;
+            if(pid<=0||pid==Environment.ProcessId)continue;
+            try
+            {
+                using var process=Process.GetProcessById(pid);
+                names.Add(process.ProcessName);
+            }
+            catch(Exception error) when(error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {names.Add($"进程 {pid}");}
+        }
+        return names.ToArray();
+    }
     internal static Endpoint[] Read()
     {
         using var enumerator=new MMDeviceEnumerator();var result=new List<Endpoint>();
@@ -149,7 +171,7 @@ internal static class AudioEndpointFormats
             var start=new ProcessStartInfo(Environment.ProcessPath!){UseShellExecute=true,Verb="runas"};
             start.ArgumentList.Add("--set-audio-format");start.ArgumentList.Add(request);start.ArgumentList.Add(report);
             using var process=Process.Start(start)??throw new IOException("未启动格式设置程序。");
-            await process.WaitForExitAsync();return File.Exists(report)?File.ReadAllText(report):"Windows 未返回设置结果。";
+            await process.WaitForExitAsync();return File.Exists(report)?File.ReadAllText(report):"Windows 设置失败：未返回设置结果。";
         }
         finally{if(File.Exists(request))File.Delete(request);if(File.Exists(report))File.Delete(report);}
     }

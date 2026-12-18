@@ -39,7 +39,7 @@ public partial class MainWindow
             if(!mixerPanel.Client.Connected&&Environment.TickCount64>=nextEngineRetry)
             {nextEngineRetry=Environment.TickCount64+15000;try{mixerPanel.Client.Start();}catch(Exception error) when(error is IOException or System.ComponentModel.Win32Exception){MixerSettingsStatus.Text=error.Message;}}
         };
-        Closed+=(_,_)=>{mixerRetry.Stop();mixerPanel?.Dispose();};
+        Closed+=(_,_)=>{mixerRetry.Stop();mixerPanel?.ReleaseAfterSave();};
     }
     private void LoadMixerPreference()
     {
@@ -87,7 +87,17 @@ public partial class MainWindow
         try
         {
             client=new VoicemeeterClient();client.Start();
-            mixerPanel=new MixerPanel(client,sampleRates:new MixerSampleRates(client,()=>session.Snapshot,async rate=>{if(busy)throw new IOException("正在执行其他设备操作，请稍后重试。");await FlushVolumes();selection.Clear();await Apply([new("rate",Value:checked((int)rate))]);}),editNames:()=>MixerNamesClick(this,new RoutedEventArgs()),eqStorage:storage,enabledPreference:()=>mixerEnabled);client=null;MixerSlot.Content=mixerPanel;
+            var rates=new MixerSampleRates(client,()=>session.Snapshot,async rate=>
+            {
+                if(busy)throw new IOException("正在执行其他设备操作，请稍后重试。");
+                await FlushVolumes();
+                selection.Clear();
+                await Apply([new("rate",Value:checked((int)rate))]);
+            }){SyncAction=SynchronizeRates};
+            mixerPanel=new MixerPanel(client,sampleRates:rates,editNames:()=>MixerNamesClick(this,new RoutedEventArgs()),
+                eqStorage:storage,enabledPreference:()=>mixerEnabled);
+            client=null;
+            MixerSlot.Content=mixerPanel;
             MixerSettingsStatus.Text="已启用。打开 Donner 面板时会连接并按需在后台启动 Banana；关闭此开关不会强制退出已运行的 Banana。";
         }
         catch(Exception error) when(error is InvalidDataException or IOException or System.ComponentModel.Win32Exception or BadImageFormatException or EntryPointNotFoundException)

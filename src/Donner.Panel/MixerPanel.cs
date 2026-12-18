@@ -273,5 +273,27 @@ internal sealed partial class MixerPanel:Border,IDisposable
     }
     private void Attempt(Action action)
     {try{action();}catch(Exception e) when(e is InvalidDataException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception){status.Text=e.Message;controls.IsEnabled=false;wasConnected=false;}}
-    public void Dispose(){if(disposed)return;FlushConfiguration();sessionSaveTimer.Stop();disposed=true;timer.Stop();inputEditor.Dispose();outputEditor.Dispose();microphoneEq.Dispose();settings?.Dispose();pending.Clear();awaiting.Clear();client.Dispose();}
+    internal MixerSampleRates? Rates=>settings as MixerSampleRates;
+    internal bool ChangingAudio=>engineRestarting||Rates?.ChangingAudio==true;
+    internal bool ReadyForSync=>!disposed&&!engineRestarting&&sessionReady&&client.Connected&&Rates?.Restoring!=true;
+    public void Dispose()
+    {
+        if(disposed)return;
+        FlushConfiguration();
+        ReleaseAfterSave();
+    }
+    internal void ReleaseAfterSave()
+    {
+        if(disposed)return;
+        disposed=true;
+        sessionSaveTimer.Stop();
+        timer.Stop();
+        inputEditor.Dispose();
+        outputEditor.Dispose();
+        microphoneEq.Dispose();
+        settings?.Dispose();
+        pending.Clear();
+        awaiting.Clear();
+        client.Dispose();
+    }
 }

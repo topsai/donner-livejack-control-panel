@@ -51,16 +51,44 @@ public partial class MainWindow
         Loaded+=(_,_)=>{if(smokeDirectory is null)Pages.SelectedIndex=panelState.Page==7&&!mixerEnabled?0:Math.Min(panelState.Page,Pages.Items.Count-1);};
         Closing+=async(_,e)=>
         {
-            if(allowFinalClose||smokeDirectory is not null)return;e.Cancel=true;if(closingForSave)return;closingForSave=true;
+            if(allowFinalClose||smokeDirectory is not null)return;
+            e.Cancel=true;
+            if(closingForSave)return;
+            closingForSave=true;
+            // Leave the first Closing event before hiding or closing, even when every save completes synchronously.
+            await Dispatcher.Yield(DispatcherPriority.Normal);
             try
             {
-                Mouse.Capture(null);Keyboard.ClearFocus();
-                for(int i=0;i<200&&busy;i++)await Task.Delay(50);
-                if(busy)throw new IOException("正在应用设置，请稍后再退出。");
-                await FlushVolumes();mixerPanel?.FlushConfiguration();RememberHardwareState();SavePanelSession();
-                allowFinalClose=true;Close();
+                Mouse.Capture(null);
+                Keyboard.ClearFocus();
+                volumeTimer.Stop();
+                CaptureWindowBounds();
+                IsEnabled=false;
+                Hide();
+                bool StillWorking()=>busy||mixerPanel?.ChangingAudio==true;
+                for(int i=0;i<200&&StillWorking();i++)await Task.Delay(50);
+                if(StillWorking())throw new IOException("正在应用设置，请稍后再退出。");
+                await FlushVolumes(requireConfirmation:true);
+                mixerPanel?.FlushConfiguration();
+                RememberHardwareState();
+                panelSaveTimer.Stop();
+                SavePanelSession();
+                meterTimer.Stop();
+                // A hung driver must not keep the already saved application hidden indefinitely.
+                var stopped=StopMetersAndWaitAsync();
+                if(await Task.WhenAny(stopped,Task.Delay(4000))!=stopped)
+                    Record("等待电平采集释放超时，设置已保存。");
+                allowFinalClose=true;
+                Close();
             }
-            catch(Exception error) when(error is IOException or InvalidDataException or UnauthorizedAccessException){Record(error.Message);MessageBox.Show(this,"设置尚未保存，窗口将保持打开。\n"+error.Message,"Donner",MessageBoxButton.OK,MessageBoxImage.Warning);}
+            catch(Exception error) when(error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException)
+            {
+                IsEnabled=true;
+                Show();
+                meterTimer.Start();
+                Record(error.Message);
+                MessageBox.Show(this,"设置尚未保存，窗口将保持打开。\n"+error.Message,"Donner",MessageBoxButton.OK,MessageBoxImage.Warning);
+            }
             finally{closingForSave=false;}
         };
         nameRestoreTimer.Tick+=async(_,_)=>{nameRestoreTimer.Stop();await RestoreSessionNames();};
@@ -69,13 +97,19 @@ public partial class MainWindow
     }
     private void SchedulePanelSave()
     {if(loadingPanelState||smokeDirectory is not null||closed)return;panelSaveTimer.Stop();panelSaveTimer.Start();}
+    private void CaptureWindowBounds()
+    {
+        var bounds=WindowState==WindowState.Normal?new Rect(Left,Top,ActualWidth,ActualHeight):RestoreBounds;
+        // A hidden or minimized window may have no measured bounds. Still save its controls.
+        if(bounds.Width>=840&&bounds.Height>=600&&double.IsFinite(bounds.Left)&&double.IsFinite(bounds.Top))
+            panelState=panelState with{Width=bounds.Width,Height=bounds.Height,Left=bounds.Left,Top=bounds.Top};
+    }
     private void SavePanelSession()
     {
         if(smokeDirectory is not null)return;
-        var bounds=WindowState==WindowState.Normal?new Rect(Left,Top,ActualWidth,ActualHeight):RestoreBounds;
-        if(bounds.Width<840||bounds.Height<600)return;
+        if(!closingForSave)CaptureWindowBounds();
         foreach(var channel in channelViews)if(channel.Value.State.Volume is {} raw&&channel.Value.SelectedPercent is {} percent&&VolumeScale.ToRaw(percent)==raw)panelState.Percents[PercentKey(channel.Key.Item1,channel.Key.Item2)]=percent;
-        panelState=panelState with{Width=bounds.Width,Height=bounds.Height,Left=bounds.Left,Top=bounds.Top,Page=Pages.SelectedIndex,Levels=MeterCheck.IsChecked==true};
+        panelState=panelState with{Page=Pages.SelectedIndex,Levels=MeterCheck.IsChecked==true};
         ConfigurationFiles.Save(PanelStatePath,panelState,x=>x.Validate());
     }
     private void RememberHardwareState(Setting[]? explicitChanges=null)
